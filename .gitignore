@@ -38,3 +38,9 @@ build/
 !.env.example
 application-local.properties
 application-local.yml
+deploy/certs/
+deploy/certbot-www/
+*.p12
+*.pfx
+*.key
+*.pem
