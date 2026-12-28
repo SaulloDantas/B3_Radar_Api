@@ -45,6 +45,13 @@ class ApiKeyAuthIntegrationTest {
     }
 
     @Test
+    void deveInterpretarHstsMaxAgePadraoEmSegundos() throws Exception {
+        mockMvc.perform(get("/api/status").secure(true))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Strict-Transport-Security", "max-age=31536000"));
+    }
+
+    @Test
     void deveExigirApiKeyNasRotasDeDados() throws Exception {
         mockMvc.perform(get("/api/cotacoes/PETR4"))
                 .andExpect(status().isUnauthorized())

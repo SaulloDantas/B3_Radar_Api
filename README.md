@@ -236,7 +236,7 @@ Todas as configurações possuem valores padrão e podem ser sobrescritas por va
 | `SERVER_SSL_KEY_ALIAS` | *(vazio)* | Alias opcional da chave no keystore |
 | `SERVER_HTTP2_ENABLED` | `false` | Habilita HTTP/2 (requer `SERVER_SSL_ENABLED=true`) |
 | `TLS_HSTS_ENABLED` | `false` | Emite `Strict-Transport-Security` em conexões seguras (`request.isSecure()`) |
-| `TLS_HSTS_MAX_AGE` | `31536000` | Valor de `max-age` do HSTS em `Duration` (ex.: use `365d` ou `31536000s`; sem sufixo, o Spring Boot interpreta números como milissegundos) |
+| `TLS_HSTS_MAX_AGE` | `31536000` | Valor de `max-age` do HSTS em segundos (também aceita sufixos de `Duration`, como `365d`) |
 | `SERVER_FORWARD_HEADERS_STRATEGY` | `none` | Use `native` somente atrás de proxy reverso confiável para honrar `X-Forwarded-For`/`X-Forwarded-Proto` |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Origens permitidas para requisições de navegador em `/api/**`, separadas por vírgula. Vazio = nenhuma origem externa liberada |
 | `SERVER_PORT` | `8080` | Porta HTTP(S) da aplicação |
