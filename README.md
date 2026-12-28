@@ -60,7 +60,7 @@ Todos os endpoints usam o método `GET`. Por padrão, não exigem autenticação
 - Usa o cache `tickers` (TTL padrão de 2 minutos). Não inclui índices (`^BVSP`, `IFIX.SA` etc.), que a brapi entrega em um campo separado e sem resumo de cotação.
 
 **`GET /api/cotacoes/{ticker}`**
-- O `ticker` deve respeitar o padrão `[A-Za-z0-9]{4,7}` (ex.: `PETR4`, `VALE3`, `BOVA11`); letras minúsculas são convertidas para maiúsculas.
+- O `ticker` aceita ativos padrão da B3 (4 a 7 caracteres alfanuméricos, ex.: `PETR4`, `VALE3`, `BOVA11`), símbolos com sufixo após ponto (`.`, 1 a 4 caracteres alfanuméricos, ex.: `IFIX.SA`, `PETR4.SA`) e índices iniciados por circunflexo (`^` seguido de 2 a 8 caracteres alfanuméricos, ex.: `^BVSP`, `^DJI`); letras minúsculas são convertidas para maiúsculas. Em URLs, envie `^` codificado como `%5E` (ex.: `/api/cotacoes/%5EBVSP`).
 - Retorna o objeto completo `CotacaoResponse` (`ticker`, `moeda`, `preco`, `variacaoPercentual`, `dataHora`, `nome`, `variacao`, `abertura`, `maximaDia`, `minimaDia`, `fechamentoAnterior`, `volume`, `valorMercado`, `logoUrl`).
 
 **`GET /api/cotacoes?symbols=...`**
@@ -68,9 +68,10 @@ Todos os endpoints usam o método `GET`. Por padrão, não exigem autenticação
 - Os símbolos são normalizados (trim, maiúsculas), deduplicados e ordenados antes de consultar/cachear. Assim, `VALE3,PETR4` reutiliza o cache de `PETR4,VALE3`.
 
 **`GET /api/cotacoes/{ticker}/historico`**
-- `range` (padrão `1mo`): `1d`, `5d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`, `10y`, `ytd` ou `max`.
-- `interval` (padrão `1d`): `1m`, `2m`, `5m`, `15m`, `30m`, `60m`, `90m`, `1h`, `1d`, `5d`, `1wk` ou `3mo`.
-- Cada ponto contém `dataHora` (UTC), `abertura`, `maxima`, `minima`, `fechamento`, `fechamentoAjustado` e `volume`.
+- `range` (padrão `1mo`): `1d`, `2d`, `5d`, `7d`, `1mo`, `3mo`, `6mo`, `1y`, `2y`, `5y`, `10y`, `ytd` ou `max`.
+- `interval` (padrão `1d`): `1m`, `2m`, `5m`, `15m`, `30m`, `60m`, `90m`, `1h`, `1d`, `5d`, `1wk`, `1mo` ou `3mo`.
+- A API valida os valores de `range` e `interval` individualmente e envia a combinação à brapi, que decide a disponibilidade conforme o plano e os limites do serviço. Rejeições de parâmetros pela brapi (`400`) são repassadas como `400 Bad Request`; restrições de plano (`403`) permanecem `403`.
+- A ordem dos pontos históricos segue a ordem devolvida pela brapi; cada ponto contém `dataHora` (UTC), `abertura`, `maxima`, `minima`, `fechamento`, `fechamentoAjustado` e `volume`. A disponibilidade de janelas mais longas ou intradiárias também pode depender do plano da brapi (`403`).
 
 **`GET /api/cotacoes/{ticker}/dividendos`**
 - Retorna apenas proventos em dinheiro (`DIVIDENDO`, `JCP` etc.) informados pela brapi, com `tipo`, `valor`, `dataPagamento`, `dataCom`, `dataAprovacao`, `referenteA` e `codigoIsin`.
@@ -119,7 +120,7 @@ Os erros seguem o padrão RFC 9457 (`application/problem+json`):
 
 | Status HTTP | Quando ocorre |
 | --- | --- |
-| `400` | Parâmetros fora do padrão, tamanho excedido ou limites inválidos (`@Min`, `@Max`, `@Pattern`, `@Size`) |
+| `400` | Parâmetros fora do padrão, tamanho excedido, limites inválidos (`@Min`, `@Max`, `@Pattern`, `@Size`) ou parâmetros rejeitados pela brapi (HTTP 400) |
 | `401` | API key ausente ou inválida quando `API_KEY_ENABLED=true` |
 | `404` | Cotação, histórico ou ativo não encontrado na brapi |
 | `403` | Recurso bloqueado pelo plano atual da brapi (HTTP 403 retornado pela brapi) |
@@ -468,16 +469,14 @@ Sem a chave, a resposta é `401`; ao exceder `RATE_LIMIT_MAX_REQUESTS`, `429` co
    - Os endpoints `/api/v2/stocks/quote`, `/historical` e `/dividends` podem exigir plano compatível na brapi. Quando a brapi retorna `403`, a API repassa `403`; quando retorna `401` (token ausente/inválido), a API converte para `502 Bad Gateway` com a mensagem `"Token da brapi ausente ou inválido"`.
    - `GET /api/tickers`, `GET /api/ativos`, `GET /api/ativos/setores` e `GET /api/ativos/facetas` usam endpoints públicos da brapi e funcionam sem token.
 3. **Limite de 10 tickers no lote:** `GET /api/cotacoes?symbols=...` aceita no máximo 10 símbolos por requisição. Para listar o mercado inteiro de uma vez, use `/api/tickers`.
-5. **Formato restrito de ticker:** o padrão `[A-Za-z0-9]{4,7}` não aceita símbolos com pontos ou circunflexo (ex.: `^BVSP`, `IFIX.SA`), mesmo que a brapi os possua.
-6. **Combinações de `range` e `interval`:** o controller valida cada parâmetro individualmente, mas não valida se a combinação é permitida pela brapi (ex.: `range=10y` com `interval=1m`). Combinações não suportadas pela brapi podem resultar em erro de integração (`502` ou erro informado pela brapi). A ordem dos pontos históricos segue a ordem devolvida pela brapi.
-7. **Cache local por instância:** o Caffeine fica em memória na JVM:
+4. **Cache local por instância:** o Caffeine fica em memória na JVM:
    - Não é compartilhado entre múltiplas instâncias/réplicas da aplicação e é perdido a cada reinício.
    - Os dados podem ficar defasados até o fim do TTL configurado (ex.: até 2 minutos para cotações e `/api/tickers`).
    - O cache não usa bloqueio `sync=true`: requisições simultâneas para uma mesma chave expirada podem gerar chamadas paralelas à brapi antes de popular o cache.
-8. **Rate limit local por padrão e identidade:**
+5. **Rate limit local por padrão e identidade:**
    - Com `RATE_LIMIT_BACKEND=local` (padrão), os contadores ficam em memória por instância, portanto o limite efetivo multiplica-se se houver várias réplicas sem `RATE_LIMIT_BACKEND=redis`.
    - A janela é fixa (`INCR` + `EXPIRE` no Redis), não deslizante; um pico no início/fim da janela pode liberar até o dobro da cota em um curto intervalo.
    - Requisições que terminam em erro (`400`, `401`, `404`, `502` etc.) também contam na janela.
    - Sem proxy reverso configurado, deixe `RATE_LIMIT_TRUST_PROXY_HEADERS=false`. Se ativar `true` sem um proxy confiável sobrescrevendo `X-Forwarded-For`, clientes maliciosos podem forjar esse header para contornar o limite. Se todos os usuários passarem pelo mesmo proxy e `trust-proxy-headers` estiver `false`, todos compartilharão a mesma cota.
    - Com `RATE_LIMIT_BACKEND=redis` e `RATE_LIMIT_REDIS_FAIL_OPEN=false`, uma indisponibilidade do Redis bloqueia o tráfego com `503` (fail-closed); configure alta disponibilidade para o Redis em produção.
-9. **Escopo de domínios:** `/api/ativos` expõe todos os filtros e campos de `/api/v2/tickers`, mas a API não cobre outros produtos da brapi (opções, futuros, fundos, Tesouro Direto, debêntures, câmbio, criptomoedas nem fundamentos avançados de ações/FIIs). Novos domínios dependem de evolução da aplicação.
+6. **Escopo de domínios:** `/api/ativos` expõe todos os filtros e campos de `/api/v2/tickers`, mas a API não cobre outros produtos da brapi (opções, futuros, fundos, Tesouro Direto, debêntures, câmbio, criptomoedas nem fundamentos avançados de ações/FIIs). Novos domínios dependem de evolução da aplicação.

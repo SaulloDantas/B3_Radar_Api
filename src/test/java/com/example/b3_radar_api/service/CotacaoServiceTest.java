@@ -208,7 +208,17 @@ class CotacaoServiceTest {
 
     @Test
     void deveNormalizarSimbolosOrdenandoERemovendoDuplicatas() {
-        assertThat(CotacaoService.normalizarSimbolos("vale3, petr4,VALE3,itub4"))
-                .isEqualTo("ITUB4,PETR4,VALE3");
+        assertThat(CotacaoService.normalizarSimbolos("vale3, petr4,VALE3,itub4,^bvsp,ifix.sa"))
+                .isEqualTo("IFIX.SA,ITUB4,PETR4,VALE3,^BVSP");
+    }
+
+    @Test
+    void deveEncaminharCombinacaoDePeriodoSemAplicarRestricaoLocalNaoDocumentada() {
+        when(brapiClient.buscarHistorico("PETR4", "1mo", "1m")).thenReturn(null);
+
+        assertThatThrownBy(() -> service.buscarHistorico("PETR4", "1mo", "1m"))
+                .isInstanceOf(CotacaoNaoEncontradaException.class);
+
+        verify(brapiClient).buscarHistorico("PETR4", "1mo", "1m");
     }
 }

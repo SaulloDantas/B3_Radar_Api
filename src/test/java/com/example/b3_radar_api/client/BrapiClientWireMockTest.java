@@ -106,7 +106,7 @@ class BrapiClientWireMockTest {
         wiremock.stubFor(get(urlPathEqualTo("/api/v2/stocks/historical"))
                 .withQueryParam("symbols", equalTo("PETR4"))
                 .withQueryParam("range", equalTo("1mo"))
-                .withQueryParam("interval", equalTo("1d"))
+                .withQueryParam("interval", equalTo("1m"))
                 .willReturn(aResponse()
                         .withStatus(200)
                         .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
@@ -134,7 +134,7 @@ class BrapiClientWireMockTest {
                                 }
                                 """)));
 
-        BrapiHistoricalResponse resposta = client.buscarHistorico("PETR4", "1mo", "1d");
+        BrapiHistoricalResponse resposta = client.buscarHistorico("PETR4", "1mo", "1m");
 
         assertThat(resposta.results()).hasSize(1);
         assertThat(resposta.results().getFirst().data().historicalDataPrice()).hasSize(1);
@@ -309,6 +309,37 @@ class BrapiClientWireMockTest {
         assertThat(resposta.results().getFirst().quote().marketCap()).isEqualByComparingTo("502000000000");
         assertThat(resposta.pagination().hasNextPage()).isTrue();
         assertThat(resposta.pagination().totalPages()).isEqualTo(2);
+    }
+
+    @Test
+    void deveBuscarCotacoesDeIndiceComCircunflexoCodificadoNaUrl() {
+        wiremock.stubFor(get(urlPathEqualTo("/api/v2/stocks/quote"))
+                .withQueryParam("symbols", equalTo("^BVSP"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .withBody("{\"results\": []}")));
+
+        client.buscarCotacoes("^BVSP");
+
+        wiremock.verify(getRequestedFor(urlPathEqualTo("/api/v2/stocks/quote"))
+                .withQueryParam("symbols", equalTo("^BVSP")));
+    }
+
+    @Test
+    void deveMapear400ParaBadRequest() {
+        wiremock.stubFor(get(urlPathEqualTo("/api/v2/stocks/historical"))
+                .withQueryParam("range", equalTo("10y"))
+                .withQueryParam("interval", equalTo("1m"))
+                .willReturn(aResponse().withStatus(400)));
+
+        assertThatThrownBy(() -> client.buscarHistorico("PETR4", "10y", "1m"))
+                .isInstanceOf(BrapiException.class)
+                .satisfies(e -> assertThat(((BrapiException) e).getStatus()).isEqualTo(HttpStatus.BAD_REQUEST));
+
+        wiremock.verify(getRequestedFor(urlPathEqualTo("/api/v2/stocks/historical"))
+                .withQueryParam("range", equalTo("10y"))
+                .withQueryParam("interval", equalTo("1m")));
     }
 
     @Test
