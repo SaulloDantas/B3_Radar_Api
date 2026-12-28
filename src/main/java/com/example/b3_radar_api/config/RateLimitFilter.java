@@ -1,14 +1,15 @@
 package com.example.b3_radar_api.config;
 
-import com.github.benmanes.caffeine.cache.Cache;
-import com.github.benmanes.caffeine.cache.Caffeine;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.atomic.AtomicInteger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -20,20 +21,30 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 @Component
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
-@EnableConfigurationProperties(RateLimitProperties.class)
+@EnableConfigurationProperties({RateLimitProperties.class, ApiKeyProperties.class})
 public class RateLimitFilter extends OncePerRequestFilter {
 
-    private static final long MAX_TRACKED_IPS = 10_000;
+    private static final Logger log = LoggerFactory.getLogger(RateLimitFilter.class);
 
     private final RateLimitProperties props;
-    private final Cache<String, AtomicInteger> counters;
+    private final RateLimitStore store;
+    private final ApiKeyAuthenticator authenticator;
 
-    public RateLimitFilter(RateLimitProperties props) {
+    @Autowired
+    public RateLimitFilter(
+            RateLimitProperties props,
+            ObjectProvider<RateLimitStore> storeProvider,
+            ObjectProvider<ApiKeyAuthenticator> authenticatorProvider,
+            ApiKeyProperties apiKeyProperties) {
+        this(props,
+                storeProvider.getIfAvailable(() -> new LocalRateLimitStore(props)),
+                authenticatorProvider.getIfAvailable(() -> new ApiKeyAuthenticator(apiKeyProperties)));
+    }
+
+    RateLimitFilter(RateLimitProperties props, RateLimitStore store, ApiKeyAuthenticator authenticator) {
         this.props = props;
-        this.counters = Caffeine.newBuilder()
-                .expireAfterWrite(props.window())
-                .maximumSize(MAX_TRACKED_IPS)
-                .build();
+        this.store = store;
+        this.authenticator = authenticator;
     }
 
     @Override
@@ -49,28 +60,39 @@ public class RateLimitFilter extends OncePerRequestFilter {
     protected void doFilterInternal(
             HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-        String clientIp = resolverIp(request);
-        AtomicInteger counter = counters.get(clientIp, key -> new AtomicInteger(0));
-        int current = counter.incrementAndGet();
-        int remaining = Math.max(0, props.maxRequests() - current);
+        RateLimitStore.Result result;
+        try {
+            result = store.tryAcquire(resolverIdentidade(request), props.maxRequests(), props.window());
+        } catch (RateLimitStoreUnavailableException e) {
+            log.error("Backend de rate limit indisponível", e);
+            escreverErro(response, HttpStatus.SERVICE_UNAVAILABLE, "Serviço de rate limit indisponível. Tente novamente em instantes.");
+            return;
+        }
 
         response.setHeader("X-RateLimit-Limit", String.valueOf(props.maxRequests()));
-        response.setHeader("X-RateLimit-Remaining", String.valueOf(remaining));
+        response.setHeader("X-RateLimit-Remaining", String.valueOf(result.remaining()));
 
-        if (current > props.maxRequests()) {
-            long retryAfterSeconds = Math.max(1, props.window().toSeconds());
-            response.setStatus(HttpStatus.TOO_MANY_REQUESTS.value());
-            response.setHeader("Retry-After", String.valueOf(retryAfterSeconds));
-            response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.getWriter().write("""
-                    {"type":"about:blank","title":"Too Many Requests","status":429,\
-                    "detail":"Limite de requisições por IP excedido. Tente novamente em %d segundos."}"""
-                    .formatted(retryAfterSeconds));
+        if (!result.allowed()) {
+            response.setHeader("Retry-After", String.valueOf(result.retryAfterSeconds()));
+            escreverErro(
+                    response,
+                    HttpStatus.TOO_MANY_REQUESTS,
+                    "Limite de requisições excedido. Tente novamente em %d segundos."
+                            .formatted(result.retryAfterSeconds()));
             return;
         }
 
         filterChain.doFilter(request, response);
+    }
+
+    private String resolverIdentidade(HttpServletRequest request) {
+        if (authenticator.isEnabled()) {
+            String apiKey = authenticator.presentedKey(request);
+            if (authenticator.isValid(apiKey)) {
+                return authenticator.clientIdentity(apiKey);
+            }
+        }
+        return "ip:" + resolverIp(request);
     }
 
     private String resolverIp(HttpServletRequest request) {
@@ -82,5 +104,14 @@ public class RateLimitFilter extends OncePerRequestFilter {
         }
         String remoteAddr = request.getRemoteAddr();
         return StringUtils.hasText(remoteAddr) ? remoteAddr : "unknown";
+    }
+
+    private void escreverErro(HttpServletResponse response, HttpStatus status, String detail) throws IOException {
+        response.setStatus(status.value());
+        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        response.getWriter().write("""
+                {"type":"about:blank","title":"%s","status":%d,"detail":"%s"}"""
+                .formatted(status.getReasonPhrase(), status.value(), detail));
     }
 }

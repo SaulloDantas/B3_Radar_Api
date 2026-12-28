@@ -20,7 +20,7 @@ public class StatusController {
         this.applicationName = applicationName;
     }
 
-    @Operation(summary = "Verificar status da API", description = "Endpoint de health check simples. Não é afetado pelo rate limit.")
+    @Operation(summary = "Verificar status da API", description = "Endpoint de health check público. Não exige API key nem é afetado pelo rate limit.", security = {})
     @GetMapping
     public StatusResponse status() {
         return new StatusResponse("UP", applicationName, Instant.now());

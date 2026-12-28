@@ -180,12 +180,17 @@ class BrapiClientWireMockTest {
     }
 
     @Test
-    void deveListarAtivosComFiltros() {
-        wiremock.stubFor(get(urlPathEqualTo("/api/quote/list"))
+    void deveListarTickersComTodosOsFiltrosEDesserializarCamposCompletos() {
+        wiremock.stubFor(get(urlPathEqualTo("/api/v2/tickers"))
                 .withQueryParam("search", equalTo("petr"))
                 .withQueryParam("type", equalTo("stock"))
+                .withQueryParam("subType", equalTo("stock"))
                 .withQueryParam("sector", equalTo("Energy Minerals"))
+                .withQueryParam("subsector", equalTo("Petróleo, Gás e Biocombustíveis"))
+                .withQueryParam("bdrType", absent())
+                .withQueryParam("isin", equalTo("BRPETRACNPR6"))
                 .withQueryParam("sortBy", equalTo("volume"))
+                .withQueryParam("sortOrder", equalTo("asc"))
                 .withQueryParam("limit", equalTo("10"))
                 .withQueryParam("page", equalTo("1"))
                 .willReturn(aResponse()
@@ -193,70 +198,65 @@ class BrapiClientWireMockTest {
                         .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
                         .withBody("""
                                 {
-                                  "stocks": [
+                                  "results": [
                                     {
-                                      "stock": "PETR4",
-                                      "name": "PETROBRAS PN",
-                                      "close": 38.50,
-                                      "change": 1.25,
-                                      "volume": 34024700,
-                                      "market_cap": 502000000000,
-                                      "logo": "https://icons.brapi.dev/icons/PETR4.svg",
+                                      "symbol": "PETR4",
+                                      "isin": "BRPETRACNPR6",
+                                      "name": "PETROLEO BRASILEIRO S.A. PETROBRAS",
+                                      "longName": "Petroleo Brasileiro SA Petrobras Preference Shares",
+                                      "assetType": "stock",
+                                      "subType": "stock",
+                                      "exchange": "B3",
+                                      "currency": "BRL",
                                       "sector": "Energy Minerals",
-                                      "subsector": "Oil & Gas",
-                                      "type": "stock",
-                                      "subType": "stock"
+                                      "subsector": "Petróleo, Gás e Biocombustíveis",
+                                      "b3Classification": {
+                                        "sector": "Petróleo, Gás e Biocombustíveis",
+                                        "subsector": "Petróleo, Gás e Biocombustíveis",
+                                        "segment": "Exploração, Refino e Distribuição"
+                                      },
+                                      "isActive": true,
+                                      "logoUrl": "https://icons.brapi.dev/icons/PETR4.svg",
+                                      "bdrRatio": null,
+                                      "bdrType": null,
+                                      "bdrClassification": null,
+                                      "quote": {
+                                        "lastPrice": 38.50,
+                                        "changePercent": 1.25,
+                                        "volume": 34024700,
+                                        "marketCap": 502000000000
+                                      }
                                     }
                                   ],
-                                  "availableSectors": ["Energy Minerals", "Finance"],
-                                  "currentPage": 1,
-                                  "totalPages": 1,
-                                  "itemsPerPage": 10,
-                                  "totalCount": 1,
-                                  "hasNextPage": false
+                                  "facets": {
+                                    "sectors": ["Energy Minerals", "Finance"],
+                                    "subsectors": ["Petróleo, Gás e Biocombustíveis"],
+                                    "assetTypes": ["stock", "fund", "bdr"],
+                                    "subTypes": ["stock", "unit", "fii", "etf", "bdr"]
+                                  },
+                                  "pagination": {
+                                    "page": 1,
+                                    "limit": 10,
+                                    "totalItems": 1,
+                                    "totalPages": 1,
+                                    "hasNextPage": false
+                                  }
                                 }
                                 """)));
 
-        BrapiAssetListResponse resposta = client.listarAtivos("petr", "stock", "Energy Minerals", "volume", 10, 1);
+        BrapiTickerListResponse resposta = client.listarTickers(new BrapiTickerFiltros(
+                "petr", "stock", "stock", "Energy Minerals", "Petróleo, Gás e Biocombustíveis",
+                null, "BRPETRACNPR6", "volume", "asc", 1, 10));
 
-        assertThat(resposta.stocks()).hasSize(1);
-        BrapiAssetListResponse.StockItem item = resposta.stocks().getFirst();
-        assertThat(item.marketCapBasic()).isEqualByComparingTo("502000000000");
-        assertThat(item.subsector()).isEqualTo("Oil & Gas");
-        assertThat(item.logo()).isEqualTo("https://icons.brapi.dev/icons/PETR4.svg");
-        assertThat(resposta.availableSectors()).containsExactly("Energy Minerals", "Finance");
-    }
-
-    @Test
-    void deveAceitarAliasMarketCapBasicNaListagemDeAtivos() {
-        wiremock.stubFor(get(urlPathEqualTo("/api/quote/list"))
-                .withQueryParam("limit", equalTo("20"))
-                .withQueryParam("page", equalTo("1"))
-                .willReturn(aResponse()
-                        .withStatus(200)
-                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
-                        .withBody("""
-                                {
-                                  "stocks": [
-                                    {
-                                      "stock": "VALE3",
-                                      "close": 54.85,
-                                      "change": -0.45,
-                                      "market_cap_basic": 234000000000
-                                    }
-                                  ],
-                                  "currentPage": 1,
-                                  "totalPages": 1,
-                                  "itemsPerPage": 20,
-                                  "totalCount": 1,
-                                  "hasNextPage": false
-                                }
-                                """)));
-
-        BrapiAssetListResponse resposta = client.listarAtivos(null, null, null, null, 20, 1);
-
-        assertThat(resposta.stocks()).hasSize(1);
-        assertThat(resposta.stocks().getFirst().marketCapBasic()).isEqualByComparingTo("234000000000");
+        assertThat(resposta.results()).hasSize(1);
+        BrapiTickerListResponse.TickerItem item = resposta.results().getFirst();
+        assertThat(item.isin()).isEqualTo("BRPETRACNPR6");
+        assertThat(item.isActive()).isTrue();
+        assertThat(item.b3Classification().segment()).isEqualTo("Exploração, Refino e Distribuição");
+        assertThat(item.quote().marketCap()).isEqualByComparingTo("502000000000");
+        assertThat(resposta.facets().sectors()).containsExactly("Energy Minerals", "Finance");
+        assertThat(resposta.facets().subTypes()).containsExactly("stock", "unit", "fii", "etf", "bdr");
+        assertThat(resposta.pagination().totalItems()).isEqualTo(1);
     }
 
     @Test
