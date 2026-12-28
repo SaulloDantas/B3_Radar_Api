@@ -260,6 +260,58 @@ class BrapiClientWireMockTest {
     }
 
     @Test
+    void deveListarTickersComResumoDeCotacao() {
+        wiremock.stubFor(get(urlPathEqualTo("/api/v2/tickers"))
+                .withQueryParam("page", equalTo("1"))
+                .withQueryParam("limit", equalTo("2000"))
+                .withHeader(HttpHeaders.AUTHORIZATION, equalTo("Bearer test-token"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .withBody("""
+                                {
+                                  "results": [
+                                    {
+                                      "symbol": "PETR4",
+                                      "name": "PETROBRAS PN",
+                                      "longName": "Petróleo Brasileiro S.A.",
+                                      "assetType": "stock",
+                                      "subType": "stock",
+                                      "currency": "BRL",
+                                      "sector": "Energy Minerals",
+                                      "subsector": "Oil & Gas",
+                                      "logoUrl": "https://icons.brapi.dev/icons/PETR4.svg",
+                                      "quote": {
+                                        "lastPrice": 38.50,
+                                        "changePercent": 1.25,
+                                        "volume": 34024700,
+                                        "marketCap": 502000000000
+                                      }
+                                    }
+                                  ],
+                                  "indexes": [{"symbol": "^BVSP", "name": "IBOVESPA"}],
+                                  "pagination": {
+                                    "page": 1,
+                                    "limit": 2000,
+                                    "totalItems": 2510,
+                                    "totalPages": 2,
+                                    "hasNextPage": true
+                                  }
+                                }
+                                """)));
+
+        BrapiTickerListResponse resposta = client.listarTickers(1, 2000);
+
+        assertThat(resposta.results()).hasSize(1);
+        assertThat(resposta.results().getFirst().symbol()).isEqualTo("PETR4");
+        assertThat(resposta.results().getFirst().quote().lastPrice()).isEqualByComparingTo("38.50");
+        assertThat(resposta.results().getFirst().quote().volume()).isEqualTo(34_024_700L);
+        assertThat(resposta.results().getFirst().quote().marketCap()).isEqualByComparingTo("502000000000");
+        assertThat(resposta.pagination().hasNextPage()).isTrue();
+        assertThat(resposta.pagination().totalPages()).isEqualTo(2);
+    }
+
+    @Test
     void deveLancarCotacaoNaoEncontradaEm404() {
         wiremock.stubFor(get(urlPathEqualTo("/api/v2/stocks/quote"))
                 .withQueryParam("symbols", equalTo("XXXX9"))

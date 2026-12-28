@@ -10,6 +10,7 @@ public record CacheProperties(
         Duration dividendosTtl,
         Duration ativosTtl,
         Duration setoresTtl,
+        Duration tickersTtl,
         long maxSize) {
 
     public CacheProperties {
@@ -18,6 +19,7 @@ public record CacheProperties(
         dividendosTtl = dividendosTtl != null ? dividendosTtl : Duration.ofHours(6);
         ativosTtl = ativosTtl != null ? ativosTtl : Duration.ofMinutes(15);
         setoresTtl = setoresTtl != null ? setoresTtl : Duration.ofHours(12);
+        tickersTtl = tickersTtl != null ? tickersTtl : Duration.ofMinutes(2);
         maxSize = maxSize > 0 ? maxSize : 500;
     }
 }
