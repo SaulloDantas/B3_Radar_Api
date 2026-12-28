@@ -2,7 +2,6 @@ package com.example.b3_radar_api.client;
 
 import com.example.b3_radar_api.exception.BrapiException;
 import com.example.b3_radar_api.exception.CotacaoNaoEncontradaException;
-import java.util.Optional;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
@@ -50,41 +49,39 @@ public class BrapiClient {
                 .body(BrapiDividendsResponse.class));
     }
 
-    public BrapiAssetListResponse listarAtivos(
-            String search, String type, String sector, String sortBy, Integer limit, Integer page) {
-        return executar("listagem de ativos", () -> restClient.get()
-                .uri(uri -> {
-                    UriBuilder builder = uri.path("/api/quote/list");
-                    if (StringUtils.hasText(search)) {
-                        builder.queryParam("search", search.trim());
-                    }
-                    if (StringUtils.hasText(type)) {
-                        builder.queryParam("type", type.trim());
-                    }
-                    if (StringUtils.hasText(sector)) {
-                        builder.queryParam("sector", sector.trim());
-                    }
-                    if (StringUtils.hasText(sortBy)) {
-                        builder.queryParam("sortBy", sortBy.trim());
-                    }
-                    Optional.ofNullable(limit).ifPresent(v -> builder.queryParam("limit", v));
-                    Optional.ofNullable(page).ifPresent(v -> builder.queryParam("page", v));
-                    return builder.build();
-                })
-                .retrieve()
-                .body(BrapiAssetListResponse.class));
+    public BrapiTickerListResponse listarTickers(Integer page, Integer limit) {
+        return listarTickers(BrapiTickerFiltros.pagina(page, limit));
     }
 
-    public BrapiTickerListResponse listarTickers(Integer page, Integer limit) {
+    public BrapiTickerListResponse listarTickers(BrapiTickerFiltros filtros) {
         return executar("lista de tickers", () -> restClient.get()
                 .uri(uri -> {
                     UriBuilder builder = uri.path("/api/v2/tickers");
-                    Optional.ofNullable(page).ifPresent(v -> builder.queryParam("page", v));
-                    Optional.ofNullable(limit).ifPresent(v -> builder.queryParam("limit", v));
+                    adicionarQuery(builder, "search", filtros.search());
+                    adicionarQuery(builder, "type", filtros.type());
+                    adicionarQuery(builder, "subType", filtros.subType());
+                    adicionarQuery(builder, "sector", filtros.sector());
+                    adicionarQuery(builder, "subsector", filtros.subsector());
+                    adicionarQuery(builder, "bdrType", filtros.bdrType());
+                    adicionarQuery(builder, "isin", filtros.isin());
+                    adicionarQuery(builder, "sortBy", filtros.sortBy());
+                    adicionarQuery(builder, "sortOrder", filtros.sortOrder());
+                    if (filtros.page() != null) {
+                        builder.queryParam("page", filtros.page());
+                    }
+                    if (filtros.limit() != null) {
+                        builder.queryParam("limit", filtros.limit());
+                    }
                     return builder.build();
                 })
                 .retrieve()
                 .body(BrapiTickerListResponse.class));
+    }
+
+    private void adicionarQuery(UriBuilder builder, String nome, String valor) {
+        if (StringUtils.hasText(valor)) {
+            builder.queryParam(nome, valor.trim());
+        }
     }
 
     private <T> T executar(String recurso, Supplier<T> chamada) {
