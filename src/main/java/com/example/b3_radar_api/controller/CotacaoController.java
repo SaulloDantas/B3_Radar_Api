@@ -25,8 +25,8 @@ import org.springframework.web.bind.annotation.RestController;
 @Tag(name = "Cotações", description = "Consulta de cotações atuais, histórico de preços e dividendos da B3")
 public class CotacaoController {
 
-    private static final String TICKER = "[A-Za-z0-9]{4,7}";
-    private static final String RANGE = "1d|5d|1mo|3mo|6mo|1y|2y|5y|10y|ytd|max";
+    private static final String TICKER = "(?:\\^[A-Za-z0-9]{2,8}|[A-Za-z0-9]{4,7}(?:\\.[A-Za-z0-9]{1,4})?)";
+    private static final String RANGE = "1d|2d|5d|7d|1mo|3mo|6mo|1y|2y|5y|10y|ytd|max";
     private static final String INTERVAL = "1m|2m|5m|15m|30m|60m|90m|1h|1d|5d|1wk|1mo|3mo";
 
     private final CotacaoService service;
@@ -45,7 +45,7 @@ public class CotacaoController {
     })
     @GetMapping("/{ticker}")
     public CotacaoResponse buscar(
-            @Parameter(description = "Código do ativo na B3", example = "PETR4")
+            @Parameter(description = "Código do ativo ou índice na B3 (ex.: PETR4, IFIX.SA, ^BVSP)", example = "PETR4")
             @PathVariable @Pattern(regexp = TICKER) String ticker) {
         return service.buscar(ticker);
     }
@@ -61,12 +61,16 @@ public class CotacaoController {
     })
     @GetMapping
     public List<CotacaoResponse> listar(
-            @Parameter(description = "Tickers separados por vírgula (máx. 10)", example = "PETR4,VALE3")
+            @Parameter(description = "Tickers ou índices separados por vírgula (máx. 10)", example = "PETR4,^BVSP,IFIX.SA")
             @RequestParam @Pattern(regexp = TICKER + "(," + TICKER + "){0,9}") String symbols) {
         return service.listar(symbols);
     }
 
-    @Operation(summary = "Buscar histórico de preços", description = "Retorna a série histórica OHLCV de um ativo da B3 para gráficos e análises.")
+    @Operation(
+            summary = "Buscar histórico de preços",
+            description = "Retorna a série histórica OHLCV de um ativo ou índice da B3 para gráficos e análises. "
+                    + "A brapi determina a disponibilidade de cada combinação de range e interval conforme o plano. "
+                    + "A ordem dos pontos segue a brapi.")
     @ApiResponses({
         @ApiResponse(responseCode = "200", description = "Histórico encontrado"),
         @ApiResponse(responseCode = "400", description = "Parâmetros inválidos", content = @Content(schema = @Schema(implementation = ProblemDetail.class))),
@@ -76,7 +80,7 @@ public class CotacaoController {
     })
     @GetMapping("/{ticker}/historico")
     public HistoricoPrecoResponse historico(
-            @Parameter(description = "Código do ativo na B3", example = "PETR4")
+            @Parameter(description = "Código do ativo ou índice na B3 (ex.: PETR4, IFIX.SA, ^BVSP)", example = "PETR4")
             @PathVariable @Pattern(regexp = TICKER) String ticker,
             @Parameter(description = "Janela temporal", example = "1mo")
             @RequestParam(defaultValue = "1mo") @Pattern(regexp = RANGE) String range,
@@ -95,7 +99,7 @@ public class CotacaoController {
     })
     @GetMapping("/{ticker}/dividendos")
     public DividendoResponse dividendos(
-            @Parameter(description = "Código do ativo na B3", example = "PETR4")
+            @Parameter(description = "Código do ativo ou índice na B3 (ex.: PETR4, IFIX.SA, ^BVSP)", example = "PETR4")
             @PathVariable @Pattern(regexp = TICKER) String ticker) {
         return service.buscarDividendos(ticker);
     }

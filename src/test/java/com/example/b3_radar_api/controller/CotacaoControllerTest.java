@@ -1,5 +1,8 @@
 package com.example.b3_radar_api.controller;
 
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
@@ -64,8 +67,36 @@ class CotacaoControllerTest {
     }
 
     @Test
+    void deveRetornarCotacaoParaIndiceComCircunflexo() throws Exception {
+        when(cotacaoService.buscar("^BVSP")).thenReturn(sampleCotacao("^BVSP", "130000.00"));
+
+        mockMvc.perform(get("/api/cotacoes/{ticker}", "^BVSP"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ticker").value("^BVSP"));
+    }
+
+    @Test
+    void deveRetornarCotacaoParaTickerComPonto() throws Exception {
+        when(cotacaoService.buscar("IFIX.SA")).thenReturn(sampleCotacao("IFIX.SA", "3350.00"));
+
+        mockMvc.perform(get("/api/cotacoes/{ticker}", "IFIX.SA"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ticker").value("IFIX.SA"));
+    }
+
+    @Test
     void deveRetornar400QuandoTickerForInvalido() throws Exception {
         mockMvc.perform(get("/api/cotacoes/AB"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/cotacoes/{ticker}", "PETR4."))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/cotacoes/{ticker}", "PETR4..SA"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/cotacoes/{ticker}", "^"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/cotacoes/{ticker}", "^^BVSP"))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/cotacoes/{ticker}", "PETR4^"))
                 .andExpect(status().isBadRequest());
     }
 
@@ -98,6 +129,21 @@ class CotacaoControllerTest {
                 .andExpect(jsonPath("$.length()").value(2))
                 .andExpect(jsonPath("$[0].ticker").value("PETR4"))
                 .andExpect(jsonPath("$[1].ticker").value("VALE3"));
+    }
+
+    @Test
+    void deveListarCotacoesEmLoteComIndicesETickersComPonto() throws Exception {
+        when(cotacaoService.listar("PETR4,^BVSP,IFIX.SA"))
+                .thenReturn(List.of(
+                        sampleCotacao("PETR4", "38.50"),
+                        sampleCotacao("^BVSP", "130000.00"),
+                        sampleCotacao("IFIX.SA", "3350.00")));
+
+        mockMvc.perform(get("/api/cotacoes").param("symbols", "PETR4,^BVSP,IFIX.SA"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[1].ticker").value("^BVSP"))
+                .andExpect(jsonPath("$[2].ticker").value("IFIX.SA"));
     }
 
     @Test
@@ -137,6 +183,105 @@ class CotacaoControllerTest {
     void deveRetornar400QuandoRangeForInvalido() throws Exception {
         mockMvc.perform(get("/api/cotacoes/PETR4/historico").param("range", "99y"))
                 .andExpect(status().isBadRequest());
+        verifyNoInteractions(cotacaoService);
+    }
+
+    @Test
+    void deveEncaminharCombinacaoDependenteDoPlanoParaBrapi() throws Exception {
+        HistoricoPrecoResponse historico = new HistoricoPrecoResponse("PETR4", "BRL", "1mo", "1m", List.of());
+        when(cotacaoService.buscarHistorico("PETR4", "1mo", "1m")).thenReturn(historico);
+
+        mockMvc.perform(get("/api/cotacoes/PETR4/historico")
+                        .param("range", "1mo")
+                        .param("interval", "1m"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.range").value("1mo"))
+                .andExpect(jsonPath("$.interval").value("1m"));
+
+        verify(cotacaoService).buscarHistorico("PETR4", "1mo", "1m");
+    }
+
+    @Test
+    void deveAceitarCombinacoesValidasDeRangeEIntervalComTickerEspecial() throws Exception {
+        HistoricoPrecoResponse historico = new HistoricoPrecoResponse(
+                "IFIX.SA", "BRL", "2y", "1h", List.of());
+        when(cotacaoService.buscarHistorico("IFIX.SA", "2y", "1h")).thenReturn(historico);
+
+        mockMvc.perform(get("/api/cotacoes/{ticker}/historico", "IFIX.SA")
+                        .param("range", "2y")
+                        .param("interval", "1h"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ticker").value("IFIX.SA"))
+                .andExpect(jsonPath("$.range").value("2y"))
+                .andExpect(jsonPath("$.interval").value("1h"));
+    }
+
+    @Test
+    void deveRetornar400QuandoBrapiRejeitarCombinacaoE500ParaErroInterno() throws Exception {
+        when(cotacaoService.buscarHistorico("PETR4", "10y", "1m"))
+                .thenThrow(new BrapiException(HttpStatus.BAD_REQUEST, "Parâmetros inválidos rejeitados pela brapi", null));
+        mockMvc.perform(get("/api/cotacoes/PETR4/historico")
+                        .param("range", "10y")
+                        .param("interval", "1m"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.detail").value("Parâmetros inválidos rejeitados pela brapi"));
+
+        when(cotacaoService.buscar("PETR4")).thenThrow(new IllegalArgumentException("erro interno"));
+        mockMvc.perform(get("/api/cotacoes/PETR4"))
+                .andExpect(status().isInternalServerError())
+                .andExpect(jsonPath("$.detail").value("Erro interno inesperado ao processar a requisição"));
+    }
+
+    @Test
+    void deveAceitarRangesDocumentadosDeDoisESeteDias() throws Exception {
+        when(cotacaoService.buscarHistorico("PETR4", "2d", "1d"))
+                .thenReturn(new HistoricoPrecoResponse("PETR4", "BRL", "2d", "1d", List.of()));
+        when(cotacaoService.buscarHistorico("PETR4", "7d", "1d"))
+                .thenReturn(new HistoricoPrecoResponse("PETR4", "BRL", "7d", "1d", List.of()));
+
+        mockMvc.perform(get("/api/cotacoes/PETR4/historico").param("range", "2d"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.range").value("2d"));
+        mockMvc.perform(get("/api/cotacoes/PETR4/historico").param("range", "7d"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.range").value("7d"));
+    }
+
+    @Test
+    void deveRetornar400QuandoIntervalForInvalido() throws Exception {
+        mockMvc.perform(get("/api/cotacoes/PETR4/historico").param("interval", "2h"))
+                .andExpect(status().isBadRequest());
+        verifyNoInteractions(cotacaoService);
+    }
+
+    @Test
+    void deveAceitarTodosOsValoresDeRangeEIntervalDocumentados() throws Exception {
+        List<String> ranges = List.of("1d", "2d", "5d", "7d", "1mo", "3mo", "6mo",
+                "1y", "2y", "5y", "10y", "ytd", "max");
+        List<String> intervals = List.of("1m", "2m", "5m", "15m", "30m", "60m", "90m",
+                "1h", "1d", "5d", "1wk", "1mo", "3mo");
+
+        when(cotacaoService.buscarHistorico(anyString(), anyString(), anyString())).thenAnswer(invocation -> {
+            String range = invocation.getArgument(1);
+            String interval = invocation.getArgument(2);
+            return new HistoricoPrecoResponse("PETR4", "BRL", range, interval, List.of());
+        });
+
+        for (String range : ranges) {
+            mockMvc.perform(get("/api/cotacoes/PETR4/historico")
+                            .param("range", range)
+                            .param("interval", "1d"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.range").value(range));
+        }
+
+        for (String interval : intervals) {
+            mockMvc.perform(get("/api/cotacoes/PETR4/historico")
+                            .param("range", "1mo")
+                            .param("interval", interval))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.interval").value(interval));
+        }
     }
 
     @Test

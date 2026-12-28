@@ -87,6 +87,8 @@ public class BrapiClient {
     private <T> T executar(String recurso, Supplier<T> chamada) {
         try {
             return chamada.get();
+        } catch (HttpClientErrorException.BadRequest e) {
+            throw new BrapiException(HttpStatus.BAD_REQUEST, "Parâmetros inválidos rejeitados pela brapi", e);
         } catch (HttpClientErrorException.NotFound e) {
             throw new CotacaoNaoEncontradaException(recurso);
         } catch (HttpClientErrorException.Unauthorized e) {
