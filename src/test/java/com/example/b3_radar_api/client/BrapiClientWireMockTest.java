@@ -180,6 +180,86 @@ class BrapiClientWireMockTest {
     }
 
     @Test
+    void deveListarAtivosComFiltros() {
+        wiremock.stubFor(get(urlPathEqualTo("/api/quote/list"))
+                .withQueryParam("search", equalTo("petr"))
+                .withQueryParam("type", equalTo("stock"))
+                .withQueryParam("sector", equalTo("Energy Minerals"))
+                .withQueryParam("sortBy", equalTo("volume"))
+                .withQueryParam("limit", equalTo("10"))
+                .withQueryParam("page", equalTo("1"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .withBody("""
+                                {
+                                  "stocks": [
+                                    {
+                                      "stock": "PETR4",
+                                      "name": "PETROBRAS PN",
+                                      "close": 38.50,
+                                      "change": 1.25,
+                                      "volume": 34024700,
+                                      "market_cap": 502000000000,
+                                      "logo": "https://icons.brapi.dev/icons/PETR4.svg",
+                                      "sector": "Energy Minerals",
+                                      "subsector": "Oil & Gas",
+                                      "type": "stock",
+                                      "subType": "stock"
+                                    }
+                                  ],
+                                  "availableSectors": ["Energy Minerals", "Finance"],
+                                  "currentPage": 1,
+                                  "totalPages": 1,
+                                  "itemsPerPage": 10,
+                                  "totalCount": 1,
+                                  "hasNextPage": false
+                                }
+                                """)));
+
+        BrapiAssetListResponse resposta = client.listarAtivos("petr", "stock", "Energy Minerals", "volume", 10, 1);
+
+        assertThat(resposta.stocks()).hasSize(1);
+        BrapiAssetListResponse.StockItem item = resposta.stocks().getFirst();
+        assertThat(item.marketCapBasic()).isEqualByComparingTo("502000000000");
+        assertThat(item.subsector()).isEqualTo("Oil & Gas");
+        assertThat(item.logo()).isEqualTo("https://icons.brapi.dev/icons/PETR4.svg");
+        assertThat(resposta.availableSectors()).containsExactly("Energy Minerals", "Finance");
+    }
+
+    @Test
+    void deveAceitarAliasMarketCapBasicNaListagemDeAtivos() {
+        wiremock.stubFor(get(urlPathEqualTo("/api/quote/list"))
+                .withQueryParam("limit", equalTo("20"))
+                .withQueryParam("page", equalTo("1"))
+                .willReturn(aResponse()
+                        .withStatus(200)
+                        .withHeader(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .withBody("""
+                                {
+                                  "stocks": [
+                                    {
+                                      "stock": "VALE3",
+                                      "close": 54.85,
+                                      "change": -0.45,
+                                      "market_cap_basic": 234000000000
+                                    }
+                                  ],
+                                  "currentPage": 1,
+                                  "totalPages": 1,
+                                  "itemsPerPage": 20,
+                                  "totalCount": 1,
+                                  "hasNextPage": false
+                                }
+                                """)));
+
+        BrapiAssetListResponse resposta = client.listarAtivos(null, null, null, null, 20, 1);
+
+        assertThat(resposta.stocks()).hasSize(1);
+        assertThat(resposta.stocks().getFirst().marketCapBasic()).isEqualByComparingTo("234000000000");
+    }
+
+    @Test
     void deveLancarCotacaoNaoEncontradaEm404() {
         wiremock.stubFor(get(urlPathEqualTo("/api/v2/stocks/quote"))
                 .withQueryParam("symbols", equalTo("XXXX9"))

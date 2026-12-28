@@ -2,12 +2,15 @@ package com.example.b3_radar_api.client;
 
 import com.example.b3_radar_api.exception.BrapiException;
 import com.example.b3_radar_api.exception.CotacaoNaoEncontradaException;
+import java.util.Optional;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Component;
+import org.springframework.util.StringUtils;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.util.UriBuilder;
 
 @Component
 public class BrapiClient {
@@ -45,6 +48,31 @@ public class BrapiClient {
                         .build())
                 .retrieve()
                 .body(BrapiDividendsResponse.class));
+    }
+
+    public BrapiAssetListResponse listarAtivos(
+            String search, String type, String sector, String sortBy, Integer limit, Integer page) {
+        return executar("listagem de ativos", () -> restClient.get()
+                .uri(uri -> {
+                    UriBuilder builder = uri.path("/api/quote/list");
+                    if (StringUtils.hasText(search)) {
+                        builder.queryParam("search", search.trim());
+                    }
+                    if (StringUtils.hasText(type)) {
+                        builder.queryParam("type", type.trim());
+                    }
+                    if (StringUtils.hasText(sector)) {
+                        builder.queryParam("sector", sector.trim());
+                    }
+                    if (StringUtils.hasText(sortBy)) {
+                        builder.queryParam("sortBy", sortBy.trim());
+                    }
+                    Optional.ofNullable(limit).ifPresent(v -> builder.queryParam("limit", v));
+                    Optional.ofNullable(page).ifPresent(v -> builder.queryParam("page", v));
+                    return builder.build();
+                })
+                .retrieve()
+                .body(BrapiAssetListResponse.class));
     }
 
     private <T> T executar(String recurso, Supplier<T> chamada) {
