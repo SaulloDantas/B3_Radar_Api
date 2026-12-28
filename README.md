@@ -6,7 +6,7 @@ API REST desenvolvida em **Java 21** e **Spring Boot 4** para consulta de cotaç
 
 A **B3 Radar API** é uma camada intermediária (*backend for frontend*) entre aplicações clientes — como frontends web, apps mobile, scripts e automações — e a API da **brapi.dev**.
 
-Em vez de cada cliente chamar a brapi diretamente e precisar conhecer o token de acesso, os detalhes de paginação e os formatos de resposta externos, a aplicação centraliza essas chamadas e entrega um contrato REST próprio, em português, com DTOs imutáveis (`record`), cache em memória, controle de requisições por IP e documentação interativa via Swagger/OpenAPI.
+Em vez de cada cliente chamar a brapi diretamente e precisar conhecer o token de acesso, os detalhes de paginação e os formatos de resposta externos, a aplicação centraliza essas chamadas e entrega um contrato REST próprio, em português, com DTOs imutáveis (`record`), cache em memória, autenticação opcional por API key, controle de requisições (local ou distribuído via Redis), suporte a HTTPS e documentação interativa via Swagger/OpenAPI.
 
 O token da brapi fica somente no servidor e só é enviado à brapi quando configurado.
 
@@ -15,7 +15,7 @@ O token da brapi fica somente no servidor e só é enviado à brapi quando confi
 - **Proteger credenciais:** esconder o token da brapi do cliente final, evitando vazamento em código frontend ou aplicativos mobile.
 - **Simplificar o consumo:** oferecer rotas previsíveis (`/api/...`) com respostas padronizadas e nomes de campos em português.
 - **Reduzir custo e latência:** reutilizar respostas por meio de cache Caffeine com TTL específico por domínio, economizando a cota do plano da brapi.
-- **Proteger a aplicação:** aplicar rate limit por IP, CORS restritivo, validação de parâmetros e tratamento padronizado de erros (`ProblemDetail`).
+- **Proteger a aplicação:** aplicar autenticação por API key, rate limit por chave/IP com backend local ou distribuído (Redis), HTTPS/HSTS, CORS restritivo, validação de parâmetros e tratamento padronizado de erros (`ProblemDetail`).
 - **Facilitar a descoberta de ativos:** permitir tanto a listagem completa de tickers com cotação (`/api/tickers`) quanto busca paginada com filtros (`/api/ativos`).
 
 ## 3. Tecnologias
@@ -26,6 +26,9 @@ O token da brapi fica somente no servidor e só é enviado à brapi quando confi
 | Framework principal | Spring Boot 4.1.4 (Spring MVC / Web MVC) |
 | Cliente HTTP | Spring `RestClient` sobre JDK `HttpClient` (timeouts configuráveis) |
 | Cache | Spring Cache + Caffeine (em memória) |
+| Rate limit distribuído | Redis + script Lua atômico (`spring-boot-starter-data-redis`), com backend local Caffeine como padrão |
+| Segurança | API key (SHA-256 + comparação constant-time), HTTPS/TLS nativo ou via proxy, headers de segurança/HSTS |
+| Proxy reverso (exemplo) | nginx + Docker Compose (guia em `deploy/README.md`) |
 | Validação | Jakarta Bean Validation (Hibernate Validator) |
 | Documentação | SpringDoc OpenAPI 3.0.0 (Swagger UI e OpenAPI JSON) |
 | Build | Maven (via Maven Wrapper `mvnw` / `mvnw.cmd`, sem exigir Maven instalado) |
@@ -35,7 +38,7 @@ O token da brapi fica somente no servidor e só é enviado à brapi quando confi
 
 ## 4. Funcionalidades e Endpoints
 
-Todos os endpoints são públicos na aplicação (não há login próprio) e usam o método `GET`.
+Todos os endpoints usam o método `GET`. Por padrão, não exigem autenticação (modo de desenvolvimento); em produção, habilite `API_KEY_ENABLED=true` para exigir uma API key em `/api/**`, mantendo `/api/status` público.
 
 | Método | Rota | Descrição |
 | --- | --- | --- |
@@ -44,8 +47,9 @@ Todos os endpoints são públicos na aplicação (não há login próprio) e usa
 | `GET` | `/api/cotacoes?symbols=PETR4,VALE3` | Cotações em lote para até 10 tickers separados por vírgula |
 | `GET` | `/api/cotacoes/{ticker}/historico?range=1mo&interval=1d` | Série histórica de preços (OHLCV) com fechamento ajustado |
 | `GET` | `/api/cotacoes/{ticker}/dividendos` | Histórico de proventos em dinheiro (dividendos e JCP) |
-| `GET` | `/api/ativos?search=&type=&sector=&sortBy=volume&limit=20&page=1` | Busca paginada de ativos com filtro por texto, tipo e setor, e ordenação |
+| `GET` | `/api/ativos?search=&type=&subType=&sector=&subsector=&bdrType=&isin=&sortBy=volume&sortOrder=desc&limit=20&page=1` | Busca paginada de ativos com filtros por texto, tipo, subtipo, setor, subsetor, tipo de BDR e ISIN, com ordenação |
 | `GET` | `/api/ativos/setores` | Lista de setores disponíveis para uso no filtro `sector` |
+| `GET` | `/api/ativos/facetas` | Lista de valores disponíveis para os filtros `sector`, `subsector`, `type` e `subType` |
 | `GET` | `/api/status` | Health check simples da aplicação (isento de rate limit) |
 
 ### Regras e parâmetros por rota
@@ -72,12 +76,33 @@ Todos os endpoints são públicos na aplicação (não há login próprio) e usa
 - Retorna apenas proventos em dinheiro (`DIVIDENDO`, `JCP` etc.) informados pela brapi, com `tipo`, `valor`, `dataPagamento`, `dataCom`, `dataAprovacao`, `referenteA` e `codigoIsin`.
 
 **`GET /api/ativos`**
-- `search` (opcional, até 50 caracteres): texto parcial de ticker ou nome da empresa.
+- Consome `/api/v2/tickers` da brapi (público, sem token) e expõe todos os filtros desse endpoint.
+- `search` (opcional, até 50 caracteres): texto parcial de ticker, nome da empresa ou ticker antigo.
 - `type` (opcional): `stock`, `fund` ou `bdr`.
-- `sector` (opcional, até 80 caracteres): nome do setor conforme retornado por `/api/ativos/setores`.
-- `sortBy` (padrão `volume`): `name`, `close`, `change`, `change_abs`, `volume` ou `market_cap_basic`.
+- `subType` (opcional): `stock`, `unit`, `fii`, `etf`, `fi-infra`, `fi-agro`, `fip`, `fidc`, `bdr` ou `warrant`.
+- `sector` (opcional, até 80 caracteres): nome do setor conforme retornado por `/api/ativos/facetas`.
+- `subsector` (opcional, até 120 caracteres): nome do subsetor conforme retornado por `/api/ativos/facetas`.
+- `bdrType` (opcional): `stock`, `reit` ou `etf`; restringe a resposta a BDRs.
+- `isin` (opcional): código ISIN completo (12 caracteres, ex.: `BRPETRACNPR6`); retorna também o ticker fracionário.
+- `sortBy` (padrão `volume`): `symbol`, `name`, `close`, `change`, `volume` ou `marketCap`.
+- `sortOrder` (padrão `desc`): `asc` ou `desc`.
 - `limit` (padrão `20`, mínimo `1`, máximo `100`) e `page` (padrão `1`, mínimo `1`).
+- Cada item de `ativos` traz `ticker`, `nome`, `nomeLongo`, `preco`, `variacaoPercentual`, `volume`, `valorMercado`, `setor`, `subsetor`, `tipo`, `subtipo`, `logoUrl`, `isin`, `moeda`, `bolsa`, `ativoAtivo`, `proporcaoBdr`, `tipoBdr` e `classificacaoB3` (`setor`, `subsetor`, `segmento`).
 - Retorna um objeto paginado com `ativos`, `paginaAtual`, `totalPaginas`, `itensPorPagina`, `totalItens` e `temProximaPagina`.
+
+**`GET /api/ativos/setores` e `GET /api/ativos/facetas`**
+- `/api/ativos/setores` retorna os setores disponíveis (`facets.sectors`).
+- `/api/ativos/facetas` retorna `setores`, `subsetores`, `tipos` e `subtipos` para uso nos filtros correspondentes.
+- Ambos leem `facets` de `/api/v2/tickers`, deduplicam e ordenam os valores, com cache de 12 horas.
+
+### Autenticação por API key
+
+Quando `API_KEY_ENABLED=true`, todas as rotas de `/api/**` (exceto `/api/status` e preflight `OPTIONS`) exigem uma das chaves configuradas em `API_KEYS`, enviada por:
+
+- `X-API-Key: <chave>` (nome configurável via `API_KEY_HEADER_NAME`), ou
+- `Authorization: Bearer <chave>` (configurável via `API_KEY_ACCEPT_BEARER`).
+
+As chaves ficam apenas na configuração do servidor e são comparadas por hash SHA-256 com `MessageDigest.isEqual` (constant-time); nunca são logadas nem devolvidas em respostas. O identificador usado no rate limit é um prefixo do hash da chave (`key:<16 hex>`), não a chave em claro. Requisições sem chave válida recebem `401 Unauthorized` (`application/problem+json`, `WWW-Authenticate: ApiKey realm="b3-radar-api"`).
 
 ### Documentação interativa
 
@@ -86,6 +111,8 @@ Com a aplicação em execução:
 - **Swagger UI:** `http://localhost:8080/swagger-ui.html`
 - **OpenAPI JSON:** `http://localhost:8080/v3/api-docs`
 
+Quando `API_KEY_ENABLED=true`, clique em **Authorize** na Swagger UI e informe a chave em `ApiKeyAuth` (`X-API-Key`). O endpoint `/api/status` permanece público.
+
 ### Tratamento de erros e headers de rate limit
 
 Os erros seguem o padrão RFC 9457 (`application/problem+json`):
@@ -93,13 +120,15 @@ Os erros seguem o padrão RFC 9457 (`application/problem+json`):
 | Status HTTP | Quando ocorre |
 | --- | --- |
 | `400` | Parâmetros fora do padrão, tamanho excedido ou limites inválidos (`@Min`, `@Max`, `@Pattern`, `@Size`) |
+| `401` | API key ausente ou inválida quando `API_KEY_ENABLED=true` |
 | `404` | Cotação, histórico ou ativo não encontrado na brapi |
 | `403` | Recurso bloqueado pelo plano atual da brapi (HTTP 403 retornado pela brapi) |
-| `429` | Limite de requisições por IP da B3 Radar API excedido **ou** cota/limite de requisições da brapi atingido |
+| `429` | Limite de requisições da B3 Radar API excedido **ou** cota/limite de requisições da brapi atingido |
 | `502` | Token da brapi ausente/inválido (HTTP 401 da brapi), timeout ou falha de comunicação com a brapi |
+| `503` | Backend Redis do rate limit indisponível com `RATE_LIMIT_REDIS_FAIL_OPEN=false` (fail-closed) |
 | `500` | Erro inesperado não mapeado |
 
-Quando o rate limit está ativado (`RATE_LIMIT_ENABLED=true`), todas as respostas de `/api/**` (exceto `/api/status`) recebem os headers `X-RateLimit-Limit` e `X-RateLimit-Remaining`. Quando o limite da aplicação é atingido, também é enviado o header `Retry-After` com o tempo de espera em segundos.
+Quando o rate limit está ativado (`RATE_LIMIT_ENABLED=true`), todas as respostas de `/api/**` (exceto `/api/status`) recebem os headers `X-RateLimit-Limit` e `X-RateLimit-Remaining`. Quando o limite da aplicação é atingido, também é enviado o header `Retry-After` com o tempo de espera em segundos. O limite é contado por hash da API key válida (compartilhado entre IPs/replicas) ou por IP quando não há autenticação ativa/chave válida.
 
 ## 5. Como executar
 
@@ -186,16 +215,35 @@ Todas as configurações possuem valores padrão e podem ser sobrescritas por va
 | `CACHE_SETORES_TTL` | `12h` | TTL do cache de setores |
 | `CACHE_TICKERS_TTL` | `2m` | TTL do cache da listagem completa de tickers com cotações (`/api/tickers`) |
 | `CACHE_MAX_SIZE` | `500` | Máximo de entradas por cache Caffeine |
-| `RATE_LIMIT_ENABLED` | `true` | Liga/desliga o rate limit por IP |
-| `RATE_LIMIT_MAX_REQUESTS` | `60` | Número máximo de requisições permitidas por IP dentro da janela |
+| `API_KEY_ENABLED` | `false` | Exige API key em `/api/**` (exceto `/api/status` e `OPTIONS`); ative em produção |
+| `API_KEYS` | *(vazio)* | Chaves válidas separadas por vírgula; use valores longos e aleatórios (ex.: `openssl rand -hex 32`) |
+| `API_KEY_HEADER_NAME` | `X-API-Key` | Nome do header usado para enviar a chave |
+| `API_KEY_ACCEPT_BEARER` | `true` | Também aceita `Authorization: Bearer <chave>` |
+| `RATE_LIMIT_ENABLED` | `true` | Liga/desliga o rate limit |
+| `RATE_LIMIT_BACKEND` | `local` | `local` (Caffeine por instância) ou `redis` (contadores distribuídos) |
+| `RATE_LIMIT_MAX_REQUESTS` | `60` | Número máximo de requisições permitidas dentro da janela por chave válida ou IP |
 | `RATE_LIMIT_WINDOW` | `1m` | Duração da janela de contagem do rate limit |
-| `RATE_LIMIT_TRUST_PROXY_HEADERS` | `false` | Se `true`, usa o primeiro IP de `X-Forwarded-For` como identificador do cliente |
+| `RATE_LIMIT_TRUST_PROXY_HEADERS` | `false` | Se `true`, usa o primeiro IP de `X-Forwarded-For`; só ative atrás de proxy confiável que sobrescreva esse header |
+| `RATE_LIMIT_REDIS_KEY_PREFIX` | `b3-radar:rate-limit:` | Prefixo das chaves de contagem no Redis |
+| `RATE_LIMIT_REDIS_FAIL_OPEN` | `false` | `false` = fail-closed (`503` se o Redis cair); `true` = permite requisições sem contador |
+| `REDIS_HOST` / `REDIS_PORT` | `localhost` / `6379` | Endereço do Redis quando `RATE_LIMIT_BACKEND=redis` |
+| `REDIS_PASSWORD` | *(vazio)* | Senha do Redis |
+| `REDIS_SSL_ENABLED` | `false` | Habilita conexão TLS com o Redis |
+| `SERVER_SSL_ENABLED` | `false` | Habilita HTTPS nativo do Spring Boot (desative se o TLS for terminado no proxy) |
+| `SERVER_SSL_KEY_STORE` | *(vazio)* | Caminho do keystore PKCS#12 com o certificado do servidor |
+| `SERVER_SSL_KEY_STORE_PASSWORD` | *(vazio)* | Senha do keystore |
+| `SERVER_SSL_KEY_STORE_TYPE` | `PKCS12` | Tipo do keystore |
+| `SERVER_SSL_KEY_ALIAS` | *(vazio)* | Alias opcional da chave no keystore |
+| `SERVER_HTTP2_ENABLED` | `false` | Habilita HTTP/2 (requer `SERVER_SSL_ENABLED=true`) |
+| `TLS_HSTS_ENABLED` | `false` | Emite `Strict-Transport-Security` em conexões seguras (`request.isSecure()`) |
+| `TLS_HSTS_MAX_AGE` | `31536000` | Valor de `max-age` do HSTS em `Duration` (ex.: use `365d` ou `31536000s`; sem sufixo, o Spring Boot interpreta números como milissegundos) |
+| `SERVER_FORWARD_HEADERS_STRATEGY` | `none` | Use `native` somente atrás de proxy reverso confiável para honrar `X-Forwarded-For`/`X-Forwarded-Proto` |
 | `CORS_ALLOWED_ORIGINS` | `http://localhost:3000,http://localhost:5173` | Origens permitidas para requisições de navegador em `/api/**`, separadas por vírgula. Vazio = nenhuma origem externa liberada |
-| `SERVER_PORT` | `8080` | Porta HTTP da aplicação |
+| `SERVER_PORT` | `8080` | Porta HTTP(S) da aplicação |
 
 **Formatos de duração:** valores como `30s` (segundos), `2m` (minutos), `6h` (horas) ou ISO-8601 (`PT2M`).
 
-**CORS:** apenas os métodos `GET` e `OPTIONS` são liberados em `/api/**`, com headers `Accept` e `Content-Type`.
+**CORS:** apenas os métodos `GET` e `OPTIONS` são liberados em `/api/**`, com headers `Accept`, `Content-Type`, `X-API-Key` e `Authorization`.
 
 ## 7. Como rodar os testes
 
@@ -232,7 +280,7 @@ Os relatórios gerados pelo Surefire ficam em `target/surefire-reports/`.
 - **Unitários de service (JUnit + Mockito):** `CotacaoServiceTest`, `AtivoServiceTest` e `TickerServiceTest` validam mapeamento de DTOs, normalização de tickers, paginação múltipla, deduplicação, ordenação e tratamento de respostas vazias/nulas.
 - **Controller (MockMvc com `@WebMvcTest` + `@MockitoBean`):** `CotacaoControllerTest`, `AtivoControllerTest`, `TickerControllerTest` e `StatusControllerTest` cobrem contratos JSON, validação de parâmetros, headers de rate limit e status de erro.
 - **Cliente HTTP (WireMock):** `BrapiClientWireMockTest` sobe um servidor HTTP real simulando a brapi para validar URLs, query params, header `Authorization`, desserialização e mapeamento de erros (`401`, `403`, `404`, `429`, `500`).
-- **Integração de infraestrutura:** `CacheIntegrationTest` verifica o reuso real do cache Caffeine e `RateLimitFilterTest` testa o bloqueio por excesso de requisições e o tratamento de `X-Forwarded-For`.
+- **Integração de infraestrutura:** `CacheIntegrationTest` verifica o reuso real do cache Caffeine; `RateLimitFilterTest` testa bloqueio por excesso de requisições, identidade por API key, `X-Forwarded-For` e `503` fail-closed; `RedisRateLimitStoreTest` cobre o contador distribuído (Lua/TTL) e os modos fail-closed/fail-open; `ApiKeyAuthFilterTest`, `SecurityHeadersFilterTest` e `ApiKeyAuthIntegrationTest` cobrem autenticação, CORS e headers de segurança.
 
 ## 8. Demonstração
 
@@ -255,7 +303,11 @@ curl "http://localhost:8080/api/status"
 ### 8.2 Cotação individual
 
 ```bash
+# Com API_KEY_ENABLED=false (desenvolvimento local)
 curl "http://localhost:8080/api/cotacoes/PETR4"
+
+# Com API_KEY_ENABLED=true (produção)
+curl "http://localhost:8080/api/cotacoes/PETR4" -H "X-API-Key: sua_chave_aqui"
 ```
 
 ```json
@@ -323,7 +375,8 @@ $tickers | Where-Object ticker -eq "VALE3"
 ### 8.5 Busca filtrada e paginada de ativos
 
 ```bash
-curl "http://localhost:8080/api/ativos?search=petr&type=stock&sortBy=volume&limit=10&page=1"
+curl "http://localhost:8080/api/ativos?search=petr&type=stock&sortBy=volume&sortOrder=desc&limit=10&page=1"
+curl "http://localhost:8080/api/ativos/facetas"
 ```
 
 ```json
@@ -337,10 +390,22 @@ curl "http://localhost:8080/api/ativos?search=petr&type=stock&sortBy=volume&limi
       "volume": 29086100,
       "valorMercado": 562921659459,
       "setor": "Energy Minerals",
-      "subsetor": "Petróleo e Gás Integrado",
+      "subsetor": "Petróleo, Gás e Biocombustíveis",
       "tipo": "stock",
       "subtipo": "stock",
-      "logoUrl": "https://icons.brapi.dev/icons/PETR4.svg"
+      "logoUrl": "https://icons.brapi.dev/icons/PETR4.svg",
+      "isin": "BRPETRACNPR6",
+      "nomeLongo": "Petroleo Brasileiro SA Petrobras Preference Shares",
+      "moeda": "BRL",
+      "bolsa": "B3",
+      "ativoAtivo": true,
+      "proporcaoBdr": null,
+      "tipoBdr": null,
+      "classificacaoB3": {
+        "setor": "Petróleo, Gás e Biocombustíveis",
+        "subsetor": "Petróleo, Gás e Biocombustíveis",
+        "segmento": "Exploração, Refino e Distribuição"
+      }
     }
   ],
   "paginaAtual": 1,
@@ -375,13 +440,33 @@ curl "http://localhost:8080/api/cotacoes/XXXX9"
 }
 ```
 
-## 9. Limitações conhecidas
+## 9. Exposição segura em produção
+
+A aplicação implementa autenticação por API key, HTTPS/TLS nativo (opt-in) e rate limit distribuído via Redis. Para exposição pública, recomenda-se executá-la atrás de um proxy reverso com TLS e contadores compartilhados entre réplicas. A pasta `deploy/` contém um guia completo e artefatos prontos para uso:
+
+- `deploy/README.md` — passo a passo de certificados, segredos, subida da stack, testes e checklist de produção.
+- `deploy/nginx.conf` — terminação TLS (1.2/1.3), redirecionamento HTTP→HTTPS, HSTS, headers de segurança, proteção contra bursts no gateway e repasse seguro de `X-Forwarded-For`/`X-Forwarded-Proto`.
+- `deploy/docker-compose.yml` — orquestra `nginx` + aplicação + Redis em rede interna, publicando apenas `80`/`443`.
+- `Dockerfile` — build multi-stage com JDK 21 e execução como usuário não-root.
+
+Para a documentação via Docker Compose, use `SWAGGER_UI_ENABLED=false` (padrão no `deploy/docker-compose.yml`), que desativa tanto `SPRINGDOC_SWAGGER_UI_ENABLED` quanto `SPRINGDOC_API_DOCS_ENABLED`.
+
+Exemplo mínimo de chamada com a stack de produção:
+
+```bash
+curl -i "https://api.seu-dominio.com/api/cotacoes/PETR4" \
+  -H "X-API-Key: chave_gerada_com_openssl_rand_hex_32"
+```
+
+Sem a chave, a resposta é `401`; ao exceder `RATE_LIMIT_MAX_REQUESTS`, `429` com `Retry-After`; se o Redis cair com `RATE_LIMIT_REDIS_FAIL_OPEN=false`, `503` (fail-closed). Consulte `deploy/README.md` para a configuração detalhada e a alternativa de HTTPS nativo via `SERVER_SSL_*`.
+
+## 10. Limitações conhecidas
 
 1. **Dependência direta da brapi.dev:** a disponibilidade, a latência, a frequência de atualização dos preços e os campos retornados dependem da brapi. A aplicação não possui banco de dados próprio nem fonte alternativa de mercado.
 2. **Regras de token e plano da brapi:**
    - Sem `BRAPI_TOKEN`, as consultas individuais/em lote só funcionam para os tickers gratuitos liberados pela brapi (tradicionalmente `PETR4`, `VALE3`, `MGLU3` e `ITUB4`).
    - Os endpoints `/api/v2/stocks/quote`, `/historical` e `/dividends` podem exigir plano compatível na brapi. Quando a brapi retorna `403`, a API repassa `403`; quando retorna `401` (token ausente/inválido), a API converte para `502 Bad Gateway` com a mensagem `"Token da brapi ausente ou inválido"`.
-   - `GET /api/tickers`, `GET /api/ativos` e `GET /api/ativos/setores` usam endpoints públicos da brapi e funcionam sem token.
+   - `GET /api/tickers`, `GET /api/ativos`, `GET /api/ativos/setores` e `GET /api/ativos/facetas` usam endpoints públicos da brapi e funcionam sem token.
 3. **Limite de 10 tickers no lote:** `GET /api/cotacoes?symbols=...` aceita no máximo 10 símbolos por requisição. Para listar o mercado inteiro de uma vez, use `/api/tickers`.
 4. **Diferença entre `/api/tickers` e cotação completa:** `/api/tickers` retorna apenas o resumo (`preco`, `variacaoPercentual`, `volume`, `valorMercado`), sem máxima/mínima do dia, preço de abertura, fechamento anterior ou data/hora da cotação. Além disso, **não inclui índices** (`^BVSP`, `IFIX.SA` etc.) nem opções, futuros, criptomoedas, moedas estrangeiras ou Tesouro Direto.
 5. **Formato restrito de ticker:** o padrão `[A-Za-z0-9]{4,7}` não aceita símbolos com pontos ou circunflexo (ex.: `^BVSP`, `IFIX.SA`), mesmo que a brapi os possua.
@@ -390,9 +475,10 @@ curl "http://localhost:8080/api/cotacoes/XXXX9"
    - Não é compartilhado entre múltiplas instâncias/réplicas da aplicação e é perdido a cada reinício.
    - Os dados podem ficar defasados até o fim do TTL configurado (ex.: até 2 minutos para cotações e `/api/tickers`).
    - O cache não usa bloqueio `sync=true`: requisições simultâneas para uma mesma chave expirada podem gerar chamadas paralelas à brapi antes de popular o cache.
-8. **Rate limit local e por IP:**
-   - Os contadores também são em memória por instância, portanto o limite efetivo multiplica-se se houver várias réplicas atrás de um balanceador sem afinidade de sessão.
-   - Requisições que terminam em erro (`400`, `404`, `502` etc.) também contam na janela.
-   - Sem proxy reverso configurado, deixe `RATE_LIMIT_TRUST_PROXY_HEADERS=false`. Se ativar `true` sem um proxy confiável removendo/sobrescrevendo `X-Forwarded-For`, clientes maliciosos podem forjar esse header para contornar o limite. Se todos os usuários passarem pelo mesmo proxy e `trust-proxy-headers` estiver `false`, todos compartilharão a mesma cota.
-9. **Sem autenticação própria e sem HTTPS nativo configurado:** CORS restringe chamadas originadas por navegadores, mas não impede chamadas diretas via `curl`, Postman ou servidores. Para exposição pública em produção, recomenda-se colocar a API atrás de um gateway/proxy reverso com HTTPS, autenticação e políticas de rate limit distribuído.
-10. **Escopo de filtros e campos:** nem todos os parâmetros suportados pela brapi estão expostos (por exemplo, `/api/ativos` não expõe filtros `subType`, `subsector`, `sortOrder`, `bdrType` ou `isin`). Novos tipos de ativos e fundamentos avançados dependem de evolução da aplicação.
+8. **Rate limit local por padrão e identidade:**
+   - Com `RATE_LIMIT_BACKEND=local` (padrão), os contadores ficam em memória por instância, portanto o limite efetivo multiplica-se se houver várias réplicas sem `RATE_LIMIT_BACKEND=redis`.
+   - A janela é fixa (`INCR` + `EXPIRE` no Redis), não deslizante; um pico no início/fim da janela pode liberar até o dobro da cota em um curto intervalo.
+   - Requisições que terminam em erro (`400`, `401`, `404`, `502` etc.) também contam na janela.
+   - Sem proxy reverso configurado, deixe `RATE_LIMIT_TRUST_PROXY_HEADERS=false`. Se ativar `true` sem um proxy confiável sobrescrevendo `X-Forwarded-For`, clientes maliciosos podem forjar esse header para contornar o limite. Se todos os usuários passarem pelo mesmo proxy e `trust-proxy-headers` estiver `false`, todos compartilharão a mesma cota.
+   - Com `RATE_LIMIT_BACKEND=redis` e `RATE_LIMIT_REDIS_FAIL_OPEN=false`, uma indisponibilidade do Redis bloqueia o tráfego com `503` (fail-closed); configure alta disponibilidade para o Redis em produção.
+9. **Escopo de domínios:** `/api/ativos` expõe todos os filtros e campos de `/api/v2/tickers`, mas a API não cobre outros produtos da brapi (opções, futuros, fundos, Tesouro Direto, debêntures, câmbio, criptomoedas nem fundamentos avançados de ações/FIIs). Novos domínios dependem de evolução da aplicação.
