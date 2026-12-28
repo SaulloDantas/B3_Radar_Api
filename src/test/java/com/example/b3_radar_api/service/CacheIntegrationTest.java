@@ -7,6 +7,7 @@ import static org.mockito.Mockito.when;
 
 import com.example.b3_radar_api.client.BrapiClient;
 import com.example.b3_radar_api.client.BrapiQuoteResponse;
+import com.example.b3_radar_api.client.BrapiTickerListResponse;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
@@ -22,6 +23,9 @@ class CacheIntegrationTest {
 
     @Autowired
     private CotacaoService cotacaoService;
+
+    @Autowired
+    private TickerService tickerService;
 
     @Autowired
     private CacheManager cacheManager;
@@ -61,5 +65,22 @@ class CacheIntegrationTest {
         cotacaoService.listar("vale3,petr4,VALE3");
 
         verify(brapiClient, times(1)).buscarCotacoes("PETR4,VALE3");
+    }
+
+    @Test
+    void deveReaproveitarCacheNaListagemCompletaDeTickers() {
+        when(brapiClient.listarTickers(1, TickerService.LIMITE_POR_PAGINA))
+                .thenReturn(new BrapiTickerListResponse(
+                        List.of(new BrapiTickerListResponse.TickerItem(
+                                "PETR4", "PETROBRAS PN", null, "stock", "stock", "BRL",
+                                "Energy Minerals", "Oil & Gas", null,
+                                new BrapiTickerListResponse.QuoteSummary(
+                                        new BigDecimal("38.50"), BigDecimal.ONE, 100L, null))),
+                        new BrapiTickerListResponse.Pagination(1, TickerService.LIMITE_POR_PAGINA, 1, 1, false)));
+
+        assertThat(tickerService.listarTodos()).hasSize(1);
+        assertThat(tickerService.listarTodos()).hasSize(1);
+
+        verify(brapiClient, times(1)).listarTickers(1, TickerService.LIMITE_POR_PAGINA);
     }
 }

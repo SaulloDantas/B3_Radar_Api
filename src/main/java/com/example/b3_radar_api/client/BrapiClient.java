@@ -75,6 +75,18 @@ public class BrapiClient {
                 .body(BrapiAssetListResponse.class));
     }
 
+    public BrapiTickerListResponse listarTickers(Integer page, Integer limit) {
+        return executar("lista de tickers", () -> restClient.get()
+                .uri(uri -> {
+                    UriBuilder builder = uri.path("/api/v2/tickers");
+                    Optional.ofNullable(page).ifPresent(v -> builder.queryParam("page", v));
+                    Optional.ofNullable(limit).ifPresent(v -> builder.queryParam("limit", v));
+                    return builder.build();
+                })
+                .retrieve()
+                .body(BrapiTickerListResponse.class));
+    }
+
     private <T> T executar(String recurso, Supplier<T> chamada) {
         try {
             return chamada.get();

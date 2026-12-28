@@ -21,6 +21,7 @@ public class CacheConfig {
     public static final String CACHE_DIVIDENDOS = "dividendos";
     public static final String CACHE_ATIVOS = "ativos";
     public static final String CACHE_SETORES = "setores";
+    public static final String CACHE_TICKERS = "tickers";
 
     @Bean
     CacheManager cacheManager(CacheProperties props) {
@@ -30,7 +31,8 @@ public class CacheConfig {
                 buildCache(CACHE_HISTORICO, props.historicoTtl(), props.maxSize()),
                 buildCache(CACHE_DIVIDENDOS, props.dividendosTtl(), props.maxSize()),
                 buildCache(CACHE_ATIVOS, props.ativosTtl(), props.maxSize()),
-                buildCache(CACHE_SETORES, props.setoresTtl(), props.maxSize())));
+                buildCache(CACHE_SETORES, props.setoresTtl(), props.maxSize()),
+                buildCache(CACHE_TICKERS, props.tickersTtl(), props.maxSize())));
         return manager;
     }
 
