@@ -390,5 +390,9 @@ curl "http://localhost:8080/api/cotacoes/XXXX9"
    - Não é compartilhado entre múltiplas instâncias/réplicas da aplicação e é perdido a cada reinício.
    - Os dados podem ficar defasados até o fim do TTL configurado (ex.: até 2 minutos para cotações e `/api/tickers`).
    - O cache não usa bloqueio `sync=true`: requisições simultâneas para uma mesma chave expirada podem gerar chamadas paralelas à brapi antes de popular o cache.
-8. **Sem autenticação própria e sem HTTPS nativo configurado:** CORS restringe chamadas originadas por navegadores, mas não impede chamadas diretas via `curl`, Postman ou servidores. Para exposição pública em produção, recomenda-se colocar a API atrás de um gateway/proxy reverso com HTTPS, autenticação e políticas de rate limit distribuído.
-9. **Escopo de filtros e campos:** nem todos os parâmetros suportados pela brapi estão expostos (por exemplo, `/api/ativos` não expõe filtros `subType`, `subsector`, `sortOrder`, `bdrType` ou `isin`). Novos tipos de ativos e fundamentos avançados dependem de evolução da aplicação.
+8. **Rate limit local e por IP:**
+   - Os contadores também são em memória por instância, portanto o limite efetivo multiplica-se se houver várias réplicas atrás de um balanceador sem afinidade de sessão.
+   - Requisições que terminam em erro (`400`, `404`, `502` etc.) também contam na janela.
+   - Sem proxy reverso configurado, deixe `RATE_LIMIT_TRUST_PROXY_HEADERS=false`. Se ativar `true` sem um proxy confiável removendo/sobrescrevendo `X-Forwarded-For`, clientes maliciosos podem forjar esse header para contornar o limite. Se todos os usuários passarem pelo mesmo proxy e `trust-proxy-headers` estiver `false`, todos compartilharão a mesma cota.
+9. **Sem autenticação própria e sem HTTPS nativo configurado:** CORS restringe chamadas originadas por navegadores, mas não impede chamadas diretas via `curl`, Postman ou servidores. Para exposição pública em produção, recomenda-se colocar a API atrás de um gateway/proxy reverso com HTTPS, autenticação e políticas de rate limit distribuído.
+10. **Escopo de filtros e campos:** nem todos os parâmetros suportados pela brapi estão expostos (por exemplo, `/api/ativos` não expõe filtros `subType`, `subsector`, `sortOrder`, `bdrType` ou `isin`). Novos tipos de ativos e fundamentos avançados dependem de evolução da aplicação.
